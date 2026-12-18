@@ -44,7 +44,7 @@
       <video id="video" autoplay playsinline muted></video>
       <img id="preview" alt="Captured ID">
       <div class="row" id="cameraControls" style="display:none;">
-        <button id="scanBtn" class="btn-secondary" onclick="captureAndScan(false)">Scan now</button>
+        <button id="scanBtn" class="btn-primary" onclick="captureAndScan(false)">Scan now</button>
         <button id="stopBtn" class="btn-secondary" onclick="stopCamera()">Stop camera</button>
       </div>
       <input id="photo" type="file" accept="image/*" capture="environment" style="display:none;">
@@ -290,6 +290,71 @@
       autoScanTimer = setTimeout(() => { captureAndScan(true); }, delay);
     }
 
+    function preprocessForOcr(sourceCanvas) {
+      const make = (sx, sy, sw, sh, scale, threshold) => {
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(sw * scale));
+        c.height = Math.max(1, Math.round(sh * scale));
+        const ctx = c.getContext('2d');
+        ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, c.width, c.height);
+        const img = ctx.getImageData(0, 0, c.width, c.height);
+        const d = img.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const gray = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+          let v = (gray - 128) * 1.7 + 128;
+          if (threshold) v = v > threshold ? 255 : 0;
+          v = Math.max(0, Math.min(255, v));
+          d[i] = d[i+1] = d[i+2] = v;
+        }
+        ctx.putImageData(img, 0, 0);
+        return { canvas: c, sx, sy, sw, sh, scale };
+      };
+      const w = sourceCanvas.width, h = sourceCanvas.height;
+      const out = [];
+      const baseScale = Math.max(1, 1400 / Math.max(w, h));
+      // full frame enhanced
+      out.push(make(0, 0, w, h, Math.min(baseScale, 2), 155));
+      // center crop (where AnyDesk ID usually appears)
+      const cw = Math.round(w * 0.9), ch = Math.round(h * 0.55);
+      const cx = Math.round((w - cw) / 2), cy = Math.round(h * 0.12);
+      out.push(make(cx, cy, cw, ch, Math.min(Math.max(1, 1400 / Math.max(cw, ch)), 2.5), 155));
+      return out;
+    }
+
+    function mapBoxToSource(box, variant) {
+      if (!box || !variant) return box;
+      return {
+        x0: variant.sx + (box.x0 / variant.scale),
+        y0: variant.sy + (box.y0 / variant.scale),
+        x1: variant.sx + (box.x1 / variant.scale),
+        y1: variant.sy + (box.y1 / variant.scale)
+      };
+    }
+
+    async function recognizeBest(sourceCanvas) {
+      const variants = preprocessForOcr(sourceCanvas);
+      let best = null;
+      for (let i = 0; i < variants.length; i++) {
+        try {
+          const result = await Tesseract.recognize(variants[i].canvas, 'eng', {
+            tessedit_pageseg_mode: '6'
+          });
+          const candidate = findIdCandidate(result);
+          const text = result.data && result.data.text ? result.data.text : '';
+          if (candidate && candidate.id) {
+            let score = (candidate.score || 0);
+            if (/address/i.test(text)) score += 50;
+            const mapped = { ...candidate, box: mapBoxToSource(candidate.box, variants[i]) };
+            if (!best || score > best.score) best = { candidate: mapped, result, text, score };
+            if ((candidate.id.length === 9 || candidate.id.length === 10)) break;
+          } else if (!best) {
+            best = { candidate: null, result, text, score: -1 };
+          }
+        } catch (e) { /* try next variant */ }
+      }
+      return best || { candidate: null, result: null, text: '', score: -1 };
+    }
+
     async function captureAndScan(isAuto) {
       if (scanning || foundId) return;
       const video = document.getElementById('video');
@@ -302,14 +367,16 @@
       setStatus(isAuto ? 'Scanning for AnyDesk ID...' : 'Scanning...');
       try {
         const canvas = document.getElementById('canvas');
-        const maxW = 1280;
+        const maxW = 1600;
         const scale = Math.min(1, maxW / video.videoWidth);
         canvas.width = Math.round(video.videoWidth * scale);
         canvas.height = Math.round(video.videoHeight * scale);
         const ctx = canvas.getContext('2d');
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const result = await Tesseract.recognize(canvas, 'eng');
-        const candidate = findIdCandidate(result);
+
+        const best = await recognizeBest(canvas);
+        const candidate = best.candidate;
+        const debugText = best.text || '';
         if (candidate && candidate.id) {
           document.getElementById('anydeskId').value = candidate.id;
           foundId = true;
@@ -323,8 +390,8 @@
           setStatus('ID detected: ' + candidate.id + '. Type facility name, then Save.', 'ok');
           document.getElementById('facility').focus();
         } else {
-          setStatus('No AnyDesk ID detected yet. Hold steady / move closer...');
-          if (!foundId && stream) scheduleAutoScan(1800);
+          setStatus('No AnyDesk ID detected yet. Hold steady / move closer / tap Scan now.');
+          if (!foundId && stream) scheduleAutoScan(1500);
         }
       } catch (err) {
         setStatus('Scan error: ' + err.message, 'err');
@@ -342,15 +409,15 @@
       setStatus('Reading ID from photo...');
       document.getElementById('anydeskId').value = '';
       try {
-        const result = await Tesseract.recognize(file, 'eng');
-        const candidate = findIdCandidate(result);
+        const img = await createImageBitmap(file);
+        const canvas = document.getElementById('canvas');
+        canvas.width = img.width; canvas.height = img.height;
+        canvas.getContext('2d').drawImage(img, 0, 0);
+        const best = await recognizeBest(canvas);
+        const candidate = best.candidate;
         if (candidate && candidate.id) {
           foundId = true;
           document.getElementById('anydeskId').value = candidate.id;
-          const img = await createImageBitmap(file);
-          const canvas = document.getElementById('canvas');
-          canvas.width = img.width; canvas.height = img.height;
-          canvas.getContext('2d').drawImage(img, 0, 0);
           await showCapturedImage(canvas, candidate.box);
           setStatus('ID detected. Confirm it, type facility name, then Save.', 'ok');
           document.getElementById('facility').focus();
@@ -444,3 +511,8 @@
   </script>
 </body>
 </html>
+
+
+
+
+
