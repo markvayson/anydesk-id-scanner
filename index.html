@@ -188,6 +188,16 @@
         if (id) {
           document.getElementById('anydeskId').value = id;
           foundId = true;
+          // stop camera and show captured frame
+          const preview = document.getElementById('preview');
+          preview.src = dataUrl;
+          preview.style.display = 'block';
+          if (autoScanTimer) { clearTimeout(autoScanTimer); autoScanTimer = null; }
+          if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+          const video = document.getElementById('video');
+          video.srcObject = null;
+          video.style.display = 'none';
+          document.getElementById('cameraControls').style.display = 'none';
           setStatus('ID detected: ' + id + '. Now type facility name and save.', 'ok');
           document.getElementById('facility').focus();
         } else {
@@ -254,5 +264,6 @@
   </script>
 </body>
 </html>
+
 
 
