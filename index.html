@@ -205,7 +205,7 @@
     async function rescan() {
       resetScanUI();
       setStatus('Starting camera...');
-      await startCamera();
+      await startCamera(true);
     }
 
     function openModal(title, text, choices) {
@@ -261,24 +261,39 @@
       }
     }
 
-    async function startCamera() {
+    async function startCamera(userGesture) {
       foundId = false;
       lastSeenId = ''; lastSeenCount = 0;
+      document.getElementById('startCamBtn').style.display = 'none';
+      setStatus('Starting camera...');
+      let timer = null;
+      if (!userGesture) {
+        timer = setTimeout(() => {
+          if (!stream) {
+            document.getElementById('startCamBtn').style.display = 'block';
+            setStatus('Tap "Open Camera" to allow camera access.');
+          }
+        }, 2500);
+      }
       try {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Camera API not available in this browser.');
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+        if (timer) clearTimeout(timer);
         const video = document.getElementById('video');
         video.srcObject = stream;
         video.style.display = 'block';
-        document.getElementById('cameraControls').style.display = 'flex';
+        document.getElementById('captureBtn').style.display = 'block';
+        document.getElementById('captureBtn').disabled = false;
+        document.getElementById('startCamBtn').style.display = 'none';
         document.getElementById('photo').style.display = 'none';
-        setStatus('Camera ready. Point at the AnyDesk ID — scanning automatically...');
-        scheduleAutoScan(1200);
+        setStatus('Camera ready. Point at the AnyDesk ID, then tap Capture & Scan (or tap the video).');
       } catch (err) {
+        if (timer) clearTimeout(timer);
         document.getElementById('video').style.display = 'none';
-        document.getElementById('cameraControls').style.display = 'none';
+        document.getElementById('captureBtn').style.display = 'none';
+        document.getElementById('startCamBtn').style.display = 'block';
         document.getElementById('photo').style.display = 'block';
-        setStatus('Camera not available. Use "Take photo" below.', 'err');
+        setStatus('Camera could not start (' + err.message + '). Tap Open Camera or use Take photo below.', 'err');
       }
     }
 
@@ -544,7 +559,7 @@
     }
 
     loadFacilities();
-    window.addEventListener('load', startCamera);
+    window.addEventListener('load', () => startCamera(false));
   </script>
 </body>
 </html>
