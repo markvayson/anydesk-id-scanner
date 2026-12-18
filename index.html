@@ -3,28 +3,37 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AnyDesk ID Scanner</title>
+  <title>AnyDesk Scanner</title>
   <style>
-    :root { --bg:#f6f8fb; --card:#fff; --text:#1f2937; --muted:#6b7280; --accent:#1a73e8; --ok:#137333; --err:#b3261e; }
+    :root { --bg:#f6f8fb; --card:#fff; --text:#1f2937; --muted:#6b7280; --accent:#1a73e8; --ok:#137333; --err:#b3261e; --border:#d1d5db; }
     * { box-sizing: border-box; }
     body { margin:0; font-family: Arial, sans-serif; background:var(--bg); color:var(--text); }
-    .wrap { max-width: 560px; margin: 0 auto; padding: 12px; }
+    .wrap { max-width: 560px; margin: 0 auto; padding: 10px; }
     .card { background:var(--card); border-radius: 14px; padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
     label { display:block; margin-top: 12px; font-weight: 600; font-size: 14px; }
-    input, button { width:100%; padding:13px; margin-top:6px; font-size:16px; border-radius:10px; border:1px solid #d1d5db; }
-    button { background:var(--accent); color:#fff; border:0; font-weight:600; cursor:pointer; }
-    button.secondary { background:#e5e7eb; color:#111827; }
-    button:disabled { opacity:.6; cursor:default; }
+    input { width:100%; padding:13px; margin-top:6px; font-size:16px; border-radius:10px; border:1px solid var(--border); }
+    button { padding:12px 10px; font-size:14px; border-radius:10px; border:0; font-weight:600; cursor:pointer; }
+    button:disabled { opacity:.5; cursor:default; }
+    .btn-primary { background:var(--accent); color:#fff; }
+    .btn-secondary { background:#e5e7eb; color:#111827; }
+    .actions { display:flex; gap:8px; margin-top:14px; }
+    .actions button { flex:1; display:flex; align-items:center; justify-content:center; gap:6px; min-width:0; }
+    .icon { width:18px; height:18px; display:inline-block; flex:0 0 auto; }
     .row { display:flex; gap:8px; margin-top:8px; }
-    .row button { width:auto; flex:1; margin-top:0; }
-    video, img#preview { width:100%; max-height: 260px; margin-top:10px; border-radius:10px; background:#111; object-fit:contain; display:none; }
+    .row button { width:auto; flex:1; }
+    video, img#preview { width:100%; max-height: 240px; margin-top:10px; border-radius:10px; background:#111; object-fit:contain; display:none; }
     #status { margin-top:10px; font-size:14px; white-space:pre-wrap; min-height: 20px; }
     #status.ok { color: var(--ok); }
     #status.err { color: var(--err); }
-    #debug { margin-top:8px; font-size:12px; color:#666; white-space:pre-wrap; display:none; }
-    details { margin-top: 10px; }
-    summary { cursor:pointer; color:var(--muted); font-size:13px; }
-    #shareBtn, #rescanBtn { display:none; margin-top:8px; }
+    /* modal */
+    .modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.35); display:none; align-items:center; justify-content:center; padding:16px; z-index:50; }
+    .modal { background:#fff; border-radius:14px; max-width:520px; width:100%; padding:16px; box-shadow:0 10px 30px rgba(0,0,0,.2); }
+    .modal h3 { margin:0 0 8px; font-size:18px; }
+    .modal p { margin:0 0 12px; color:#374151; font-size:14px; }
+    .modal .choices { display:flex; flex-direction:column; gap:8px; }
+    .modal .choices button { width:100%; text-align:left; }
+    .modal .footer { margin-top:12px; display:flex; gap:8px; }
+    .modal .footer button { flex:1; }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 </head>
@@ -35,8 +44,8 @@
       <video id="video" autoplay playsinline muted></video>
       <img id="preview" alt="Captured ID">
       <div class="row" id="cameraControls" style="display:none;">
-        <button id="scanBtn" onclick="captureAndScan(false)">Scan now</button>
-        <button id="stopBtn" class="secondary" onclick="stopCamera()">Stop camera</button>
+        <button id="scanBtn" class="btn-secondary" onclick="captureAndScan(false)">Scan now</button>
+        <button id="stopBtn" class="btn-secondary" onclick="stopCamera()">Stop camera</button>
       </div>
       <input id="photo" type="file" accept="image/*" capture="environment" style="display:none;">
       <div id="status">Starting camera...</div>
@@ -48,19 +57,31 @@
       <input id="facility" list="facilityList" placeholder="Type facility name..." autocomplete="off">
       <datalist id="facilityList"></datalist>
 
-      <button id="saveBtn" onclick="save()" style="margin-top:14px;">Save to Sheet</button>
-      <div class="row">
-        <button id="rescanBtn" class="secondary" onclick="rescan()">Rescan</button>
-        <button id="shareBtn" class="secondary" onclick="shareImage()">Share ID Image</button>
+      <div class="actions">
+        <button id="saveBtn" class="btn-primary" onclick="save()">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></svg>
+          <span>Save</span>
+        </button>
+        <button id="rescanBtn" class="btn-secondary" onclick="rescan()">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.8-3.4L23 10M1 14l4.7 4.4A9 9 0 0 0 20.5 15"/></svg>
+          <span>Rescan</span>
+        </button>
+        <button id="shareBtn" class="btn-secondary" onclick="shareImage()" disabled>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4"/><path d="m15.4 6.5-6.8 4"/></svg>
+          <span>Share</span>
+        </button>
       </div>
+    </div>
+  </div>
 
-      <details>
-        <summary>Settings / troubleshooting</summary>
-        <label>Apps Script API URL</label>
-        <input id="apiUrl" placeholder="https://script.google.com/macros/s/.../exec">
-        <button class="secondary" onclick="saveApiUrl()" style="margin-top:8px;">Save API URL</button>
-        <div id="debug"></div>
-      </details>
+  <div id="modalBackdrop" class="modal-backdrop">
+    <div class="modal">
+      <h3 id="modalTitle"></h3>
+      <p id="modalText"></p>
+      <div id="modalChoices" class="choices"></div>
+      <div class="footer">
+        <button class="btn-secondary" onclick="closeModal()">Cancel</button>
+      </div>
     </div>
   </div>
 
@@ -68,99 +89,59 @@
 
   <script>
     const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycby5VXbs9nyzmxuKtzIOE1-g-ujWaP99E0zKojCU6qw-W2_Z4KmBncPjRQ_McA-rGfhd/exec';
-    const params = new URLSearchParams(location.search);
-    const apiUrlInput = document.getElementById('apiUrl');
-    apiUrlInput.value = params.get('api') || localStorage.getItem('anydesk_api_url') || DEFAULT_API_URL;
-
-    function apiUrl() { return apiUrlInput.value.trim().replace(/\/$/, ''); }
-    function saveApiUrl() { localStorage.setItem('anydesk_api_url', apiUrl()); setStatus('API URL saved.', 'ok'); loadFacilities(); }
+    const urlParams = new URLSearchParams(location.search);
+    const API_URL = (urlParams.get('api') || localStorage.getItem('anydesk_api_url') || DEFAULT_API_URL).replace(/\/$/, '');
+    function apiUrl() { return API_URL; }
 
     const statusEl = document.getElementById('status');
     function setStatus(msg, kind) { statusEl.textContent = msg; statusEl.className = kind || ''; }
-    function setDebug(msg) { const d = document.getElementById('debug'); d.style.display='block'; d.textContent = msg; const details = d.closest('details'); if (details) details.open = true; }
 
-    let stream = null;
-    let scanning = false;
-    let autoScanTimer = null;
-    let foundId = false;
-    let lastImageBlob = null;
+    let stream = null, scanning = false, autoScanTimer = null, foundId = false, lastImageBlob = null;
 
     function cleanDigits(s) { return String(s || '').replace(/\D/g, ''); }
+    function normalizeName(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
 
     function findIdCandidate(result) {
       const data = result && result.data ? result.data : {};
       const words = (data.words || []).map(w => ({
-        text: String(w.text || ''),
-        digits: cleanDigits(w.text),
+        text: String(w.text || ''), digits: cleanDigits(w.text),
         x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1,
         conf: Number(w.confidence || 0)
       }));
-      const lines = (data.lines || []).map(l => ({
-        text: String(l.text || ''),
-        x0: l.bbox.x0, y0: l.bbox.y0, x1: l.bbox.x1, y1: l.bbox.y1
-      }));
-
-      // Find "Address" anchor
-      const anchor = words.find(w => /address|addres|adress|addr/i.test(w.text))
-        || lines.find(l => /address|addres|adress|addr/i.test(l.text))
-        || null;
-
-      // Build candidates from digit-word sequences
+      const lines = (data.lines || []).map(l => ({ text: String(l.text || ''), x0: l.bbox.x0, y0: l.bbox.y0, x1: l.bbox.x1, y1: l.bbox.y1 }));
+      const anchor = words.find(w => /address|addres|adress|addr/i.test(w.text)) || lines.find(l => /address|addres|adress|addr/i.test(l.text)) || null;
       const candidates = [];
       for (let i = 0; i < words.length; i++) {
         if (!words[i].digits) continue;
-        let digits = '';
-        let j = i;
-        const used = [];
+        let digits = '', j = i, used = [];
         while (j < words.length && digits.length < 12) {
           const d = words[j].digits;
           if (!d) { j++; continue; }
           const next = digits + d;
           if (next.length > 12) break;
-          used.push(words[j]);
-          digits = next;
-          j++;
-          // stop if we already have a good length and next word is not adjacent digits
+          used.push(words[j]); digits = next; j++;
           if ((digits.length === 9 || digits.length === 10) && (!words[j] || !words[j].digits)) break;
         }
         if (digits.length >= 9 && digits.length <= 12) {
-          candidates.push({
-            id: digits,
-            words: used,
-            x0: Math.min(...used.map(w => w.x0)),
-            y0: Math.min(...used.map(w => w.y0)),
-            x1: Math.max(...used.map(w => w.x1)),
-            y1: Math.max(...used.map(w => w.y1)),
-            conf: used.reduce((a,w)=>a+w.conf,0) / used.length
-          });
+          candidates.push({ id: digits, words: used, x0: Math.min(...used.map(w=>w.x0)), y0: Math.min(...used.map(w=>w.y0)), x1: Math.max(...used.map(w=>w.x1)), y1: Math.max(...used.map(w=>w.y1)), conf: used.reduce((a,w)=>a+w.conf,0)/used.length });
         }
       }
-
-      // Also consider whole-line digit candidates
       for (const l of lines) {
         const digits = cleanDigits(l.text);
-        if (digits.length >= 9 && digits.length <= 12) {
-          const exists = candidates.some(c => c.id === digits);
-          if (!exists) {
-            candidates.push({ id: digits, words: [], x0:l.x0,y0:l.y0,x1:l.x1,y1:l.y1, conf: 50, fromLine:true });
-          }
+        if (digits.length >= 9 && digits.length <= 12 && !candidates.some(c => c.id === digits)) {
+          candidates.push({ id: digits, words: [], x0:l.x0,y0:l.y0,x1:l.x1,y1:l.y1, conf: 50 });
         }
       }
-
-      // Fallback: joined all digits
       if (!candidates.length) {
         const all = cleanDigits((data.text || '').replace(/\s+/g,''));
         if (all.length >= 9 && all.length <= 12) return { id: all, box: null };
+        return null;
       }
-
-      if (!candidates.length) return null;
-
-      // Score candidates
       for (const c of candidates) {
         let score = 0;
         if (c.id.length === 9 || c.id.length === 10) score += 100;
         const height = Math.max(1, c.y1 - c.y0);
-        score += Math.min(height, 120); // bigger number on screen = more likely
+        score += Math.min(height, 120);
         score += Math.min(c.conf, 100) * 0.2;
         if (anchor) {
           const below = c.y0 >= anchor.y0 - 10;
@@ -171,14 +152,9 @@
         }
         c.score = score;
       }
-
       candidates.sort((a,b) => b.score - a.score);
       const best = candidates[0];
-      return {
-        id: best.id,
-        box: { x0: best.x0, y0: best.y0, x1: best.x1, y1: best.y1 },
-        score: best.score
-      };
+      return { id: best.id, box: { x0: best.x0, y0: best.y0, x1: best.x1, y1: best.y1 } };
     }
 
     function cropCanvas(sourceCanvas, box) {
@@ -207,8 +183,7 @@
       preview.src = out.toDataURL('image/png');
       preview.style.display = 'block';
       lastImageBlob = await new Promise(resolve => out.toBlob(resolve, 'image/png'));
-      document.getElementById('shareBtn').style.display = 'block';
-      document.getElementById('rescanBtn').style.display = 'block';
+      document.getElementById('shareBtn').disabled = false;
     }
 
     function resetScanUI() {
@@ -216,10 +191,8 @@
       document.getElementById('anydeskId').value = '';
       document.getElementById('preview').style.display = 'none';
       document.getElementById('preview').src = '';
-      document.getElementById('shareBtn').style.display = 'none';
-      document.getElementById('rescanBtn').style.display = 'none';
-      setDebug('');
-      const d = document.getElementById('debug'); d.style.display = 'none';
+      document.getElementById('shareBtn').disabled = true;
+      lastImageBlob = null;
     }
 
     async function rescan() {
@@ -227,6 +200,22 @@
       setStatus('Starting camera...');
       await startCamera();
     }
+
+    function openModal(title, text, choices) {
+      document.getElementById('modalTitle').textContent = title;
+      document.getElementById('modalText').textContent = text;
+      const wrap = document.getElementById('modalChoices');
+      wrap.innerHTML = '';
+      choices.forEach(c => {
+        const b = document.createElement('button');
+        b.className = c.primary ? 'btn-primary' : 'btn-secondary';
+        b.textContent = c.label;
+        b.onclick = () => { closeModal(); c.onClick(); };
+        wrap.appendChild(b);
+      });
+      document.getElementById('modalBackdrop').style.display = 'flex';
+    }
+    function closeModal() { document.getElementById('modalBackdrop').style.display = 'none'; }
 
     async function shareImage() {
       const id = document.getElementById('anydeskId').value.replace(/\D/g, '').trim();
@@ -261,33 +250,27 @@
         const dl = document.getElementById('facilityList');
         dl.innerHTML = (data.facilities || []).map(f => `<option value="${String(f).replace(/"/g,'&quot;').replace(/</g,'&lt;')}"></option>`).join('');
       } catch (err) {
-        setDebug('Could not load facility suggestions: ' + err.message);
+        // silent; suggestions just won't appear
       }
     }
 
     async function startCamera() {
       foundId = false;
       try {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          throw new Error('Camera API not available in this browser.');
-        }
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } },
-          audio: false
-        });
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Camera API not available in this browser.');
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
         const video = document.getElementById('video');
         video.srcObject = stream;
         video.style.display = 'block';
         document.getElementById('cameraControls').style.display = 'flex';
         document.getElementById('photo').style.display = 'none';
-        document.getElementById('rescanBtn').style.display = 'none';
         setStatus('Camera ready. Point at the AnyDesk ID — scanning automatically...');
         scheduleAutoScan(1200);
       } catch (err) {
         document.getElementById('video').style.display = 'none';
         document.getElementById('cameraControls').style.display = 'none';
         document.getElementById('photo').style.display = 'block';
-        setStatus('Camera could not start (' + err.message + '). Use "Take photo" below.', 'err');
+        setStatus('Camera not available. Use "Take photo" below.', 'err');
       }
     }
 
@@ -326,30 +309,25 @@
         const ctx = canvas.getContext('2d');
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const result = await Tesseract.recognize(canvas, 'eng');
-        const text = result.data && result.data.text ? result.data.text : '';
-        setDebug('OCR text (for troubleshooting):\n' + text.slice(0, 500));
         const candidate = findIdCandidate(result);
         if (candidate && candidate.id) {
           document.getElementById('anydeskId').value = candidate.id;
           foundId = true;
           await showCapturedImage(canvas, candidate.box);
-          // stop camera
           if (autoScanTimer) { clearTimeout(autoScanTimer); autoScanTimer = null; }
           if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
           video.srcObject = null;
           video.style.display = 'none';
           document.getElementById('cameraControls').style.display = 'none';
           document.getElementById('photo').style.display = 'block';
-          setStatus('ID detected: ' + candidate.id + '. Confirm it, type facility, then Save (or tap Rescan).', 'ok');
+          setStatus('ID detected: ' + candidate.id + '. Type facility name, then Save.', 'ok');
           document.getElementById('facility').focus();
         } else {
           setStatus('No AnyDesk ID detected yet. Hold steady / move closer...');
-          document.getElementById('rescanBtn').style.display = 'block';
           if (!foundId && stream) scheduleAutoScan(1800);
         }
       } catch (err) {
         setStatus('Scan error: ' + err.message, 'err');
-        document.getElementById('rescanBtn').style.display = 'block';
         if (!foundId && stream) scheduleAutoScan(2500);
       } finally {
         scanning = false;
@@ -359,15 +337,12 @@
     document.getElementById('photo').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file) return;
-      const preview = document.getElementById('preview');
-      preview.src = URL.createObjectURL(file);
-      preview.style.display = 'block';
+      document.getElementById('preview').src = URL.createObjectURL(file);
+      document.getElementById('preview').style.display = 'block';
       setStatus('Reading ID from photo...');
       document.getElementById('anydeskId').value = '';
       try {
         const result = await Tesseract.recognize(file, 'eng');
-        const text = result.data && result.data.text ? result.data.text : '';
-        setDebug('OCR text (for troubleshooting):\n' + text.slice(0, 500));
         const candidate = findIdCandidate(result);
         if (candidate && candidate.id) {
           foundId = true;
@@ -377,19 +352,48 @@
           canvas.width = img.width; canvas.height = img.height;
           canvas.getContext('2d').drawImage(img, 0, 0);
           await showCapturedImage(canvas, candidate.box);
-          setStatus('ID detected. Confirm it, type facility, then Save (or tap Rescan).', 'ok');
+          setStatus('ID detected. Confirm it, type facility name, then Save.', 'ok');
           document.getElementById('facility').focus();
         } else {
           lastImageBlob = file;
-          document.getElementById('shareBtn').style.display = 'block';
-          document.getElementById('rescanBtn').style.display = 'block';
+          document.getElementById('shareBtn').disabled = false;
           setStatus('Could not detect AnyDesk ID clearly. Correct the number below or tap Rescan.', 'err');
         }
       } catch (err) {
         setStatus('OCR error: ' + err.message, 'err');
-        document.getElementById('rescanBtn').style.display = 'block';
       }
     });
+
+    async function doSave(mode, targetFacility) {
+      const facility = document.getElementById('facility').value.trim();
+      const anydeskId = document.getElementById('anydeskId').value.replace(/\D/g, '').trim();
+      document.getElementById('anydeskId').value = anydeskId;
+      const btn = document.getElementById('saveBtn');
+      btn.disabled = true; setStatus('Saving...');
+      try {
+        const url = apiUrl() + '?action=save&facility=' + encodeURIComponent(facility)
+          + '&anydeskId=' + encodeURIComponent(anydeskId)
+          + '&mode=' + encodeURIComponent(mode || 'update')
+          + '&targetFacility=' + encodeURIComponent(targetFacility || facility);
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || 'Save failed');
+        setStatus((data.message || 'Saved.') + ' Ready for next scan.', 'ok');
+        document.getElementById('anydeskId').value = '';
+        document.getElementById('facility').value = '';
+        document.getElementById('preview').style.display = 'none';
+        document.getElementById('preview').src = '';
+        document.getElementById('shareBtn').disabled = true;
+        lastImageBlob = null;
+        foundId = false;
+        loadFacilities();
+        startCamera();
+      } catch (err) {
+        setStatus('Error: ' + err.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    }
 
     async function save() {
       const facility = document.getElementById('facility').value.trim();
@@ -397,25 +401,41 @@
       document.getElementById('anydeskId').value = anydeskId;
       if (!anydeskId) return setStatus('Scan or enter the AnyDesk ID first.', 'err');
       if (!facility) return setStatus('Type the facility name.', 'err');
-      const btn = document.getElementById('saveBtn');
-      btn.disabled = true; setStatus('Saving...');
+
+      setStatus('Checking facility name...');
       try {
-        const url = apiUrl() + '?action=save&facility=' + encodeURIComponent(facility) + '&anydeskId=' + encodeURIComponent(anydeskId);
-        const res = await fetch(url);
+        const res = await fetch(apiUrl() + '?action=similar&facility=' + encodeURIComponent(facility));
         const data = await res.json();
-        if (!data.ok) throw new Error(data.error || 'Save failed');
-        setStatus((data.message || 'Saved.') + ' Ready for next scan.', 'ok');
-        document.getElementById('anydeskId').value = '';
-        document.getElementById('facility').value = '';
-        document.getElementById('shareBtn').style.display = 'none';
-        document.getElementById('rescanBtn').style.display = 'none';
-        document.getElementById('preview').style.display = 'none';
-        foundId = false;
-        startCamera();
+        if (!data.ok) throw new Error(data.error || 'Could not check facility');
+
+        // Exact match (case-insensitive) -> update directly
+        if (data.exact && normalizeName(data.exact) === normalizeName(facility)) {
+          return await doSave('update', data.exact);
+        }
+
+        // Similar names exist -> ask
+        if (data.similar && data.similar.length) {
+          const choices = data.similar.map(name => ({
+            label: 'Overwrite: ' + name,
+            primary: false,
+            onClick: () => doSave('update', name)
+          }));
+          choices.push({
+            label: 'Create new facility: ' + facility,
+            primary: true,
+            onClick: () => doSave('create', facility)
+          });
+          openModal('Similar facility found', 'A similar facility already exists. Do you want to overwrite an existing one or create a new facility?', choices);
+          setStatus('Choose overwrite or create new.');
+          return;
+        }
+
+        // No match -> create new
+        return await doSave('create', facility);
       } catch (err) {
-        setStatus('Error: ' + err.message, 'err');
-      } finally {
-        btn.disabled = false;
+        // If check fails (e.g. old backend), fall back to direct save
+        setStatus('Could not check name (' + err.message + '). Saving...');
+        return await doSave('create', facility);
       }
     }
 
