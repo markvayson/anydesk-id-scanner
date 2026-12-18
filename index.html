@@ -41,13 +41,9 @@
   <div class="wrap">
     <div class="card">
       <label style="margin-top:0;">1. Scan AnyDesk ID</label>
-      <video id="video" autoplay playsinline muted></video>
+      <video id="video" autoplay playsinline muted onclick="captureAndScan(false)" style="cursor:pointer;"></video>
       <img id="preview" alt="Captured ID">
-      <div class="row" id="cameraControls" style="display:none;">
-        <button id="scanBtn" class="btn-primary" onclick="captureAndScan(false)">Scan now</button>
-        <button id="photoBtn" class="btn-secondary" onclick="document.getElementById('photo').click()">Take photo</button>
-        <button id="stopBtn" class="btn-secondary" onclick="stopCamera()">Stop camera</button>
-      </div>
+      <button id="captureBtn" class="btn-primary" style="margin-top:10px; display:none;" onclick="captureAndScan(false)">Capture &amp; Scan ID</button>
       <input id="photo" type="file" accept="image/*" capture="environment" style="display:none;">
       <div id="status">Starting camera...</div>
 
@@ -292,7 +288,7 @@
       const video = document.getElementById('video');
       video.srcObject = null;
       video.style.display = 'none';
-      document.getElementById('cameraControls').style.display = 'none';
+      document.getElementById('captureBtn').style.display = 'none';
       document.getElementById('photo').style.display = 'block';
       setStatus('Camera stopped. You can take a photo instead.');
     }
@@ -425,8 +421,8 @@
           if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
           video.srcObject = null;
           video.style.display = 'none';
-          document.getElementById('cameraControls').style.display = 'none';
-          document.getElementById('photo').style.display = 'block';
+          document.getElementById('captureBtn').style.display = 'none';
+          document.getElementById('photo').style.display = 'none';
           setStatus('ID detected: ' + candidate.id + '. Type facility name, then Save. (Tap Rescan if wrong)', 'ok');
           document.getElementById('facility').focus();
         } else {
