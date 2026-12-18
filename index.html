@@ -1,0 +1,250 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AnyDesk ID Scanner</title>
+  <style>
+    :root { --bg:#f6f8fb; --card:#fff; --text:#1f2937; --muted:#6b7280; --accent:#1a73e8; --ok:#137333; --err:#b3261e; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: Arial, sans-serif; background:var(--bg); color:var(--text); }
+    .wrap { max-width: 560px; margin: 0 auto; padding: 16px; }
+    .card { background:var(--card); border-radius: 14px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    p.sub { margin:0 0 14px; color:var(--muted); font-size: 14px; }
+    label { display:block; margin-top: 14px; font-weight: 600; font-size: 14px; }
+    input, button { width:100%; padding:13px; margin-top:6px; font-size:16px; border-radius:10px; border:1px solid #d1d5db; }
+    button { background:var(--accent); color:#fff; border:0; font-weight:600; cursor:pointer; }
+    button.secondary { background:#e5e7eb; color:#111827; }
+    button:disabled { opacity:.6; cursor:default; }
+    .row { display:flex; gap:8px; margin-top:8px; }
+    .row button { width:auto; flex:1; margin-top:0; }
+    video, img#preview { width:100%; max-height: 340px; margin-top:10px; border-radius:10px; background:#111; object-fit:cover; display:none; }
+    #status { margin-top:12px; font-size:14px; white-space:pre-wrap; min-height: 20px; }
+    #status.ok { color: var(--ok); }
+    #status.err { color: var(--err); }
+    #debug { margin-top:8px; font-size:12px; color:#666; white-space:pre-wrap; display:none; }
+    .small { font-size:12px; color:var(--muted); margin-top:8px; }
+    details { margin-top: 12px; }
+    summary { cursor:pointer; color:var(--muted); font-size:13px; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>AnyDesk ID Scanner</h1>
+      <p class="sub">Point camera at the AnyDesk ID. It will detect the number automatically.</p>
+
+      <label>1. Scan AnyDesk ID</label>
+      <video id="video" autoplay playsinline muted></video>
+      <img id="preview" alt="Captured photo">
+      <div class="row" id="cameraControls" style="display:none;">
+        <button id="scanBtn" onclick="captureAndScan(false)">Scan now</button>
+        <button id="stopBtn" class="secondary" onclick="stopCamera()">Stop camera</button>
+      </div>
+      <input id="photo" type="file" accept="image/*" capture="environment" style="display:none;">
+      <div id="status">Starting camera...</div>
+
+      <label>Detected AnyDesk ID</label>
+      <input id="anydeskId" placeholder="e.g. 123456789" inputmode="numeric">
+
+      <label>2. Facility name</label>
+      <input id="facility" list="facilityList" placeholder="Type facility name..." autocomplete="off">
+      <datalist id="facilityList"></datalist>
+
+      <button id="saveBtn" onclick="save()" style="margin-top:16px;">Save to Sheet</button>
+
+      <details>
+        <summary>Settings / troubleshooting</summary>
+        <label>Apps Script API URL</label>
+        <input id="apiUrl" placeholder="https://script.google.com/macros/s/.../exec">
+        <button class="secondary" onclick="saveApiUrl()" style="margin-top:8px;">Save API URL</button>
+        <div id="debug"></div>
+      </details>
+    </div>
+  </div>
+
+  <canvas id="canvas" style="display:none;"></canvas>
+
+  <script>
+    const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycby5VXbs9nyzmxuKtzIOE1-g-ujWaP99E0zKojCU6qw-W2_Z4KmBncPjRQ_McA-rGfhd/exec';
+    const params = new URLSearchParams(location.search);
+    const apiUrlInput = document.getElementById('apiUrl');
+    apiUrlInput.value = params.get('api') || localStorage.getItem('anydesk_api_url') || DEFAULT_API_URL;
+
+    function apiUrl() { return apiUrlInput.value.trim().replace(/\/$/, ''); }
+    function saveApiUrl() { localStorage.setItem('anydesk_api_url', apiUrl()); setStatus('API URL saved.', 'ok'); loadFacilities(); }
+
+    const statusEl = document.getElementById('status');
+    function setStatus(msg, kind) { statusEl.textContent = msg; statusEl.className = kind || ''; }
+    function setDebug(msg) { const d = document.getElementById('debug'); d.style.display='block'; d.textContent = msg; }
+
+    let stream = null;
+    let scanning = false;
+    let autoScanTimer = null;
+    let foundId = false;
+
+    function extractId(text) {
+      const normalized = String(text || '').replace(/\r/g, '\n');
+      const patterns = [
+        /\b\d{1,3}(?:[ \u00A0]\d{3}){2,3}\b/g,
+        /\b\d{9,10}\b/g
+      ];
+      for (const p of patterns) {
+        const matches = normalized.match(p);
+        if (matches && matches.length) {
+          const cleaned = matches.map(m => m.replace(/\D/g, '').trim());
+          const best = cleaned.find(m => m.length >= 9 && m.length <= 10) || cleaned[0];
+          if (best) return best;
+        }
+      }
+      const m2 = normalized.replace(/\D/g, ' ').match(/\b\d{9,10}\b/);
+      return m2 ? m2[0] : '';
+    }
+
+    async function loadFacilities() {
+      try {
+        const res = await fetch(apiUrl() + '?action=facilities');
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || 'Failed to load facilities');
+        const dl = document.getElementById('facilityList');
+        dl.innerHTML = (data.facilities || []).map(f => `<option value="${String(f).replace(/"/g,'&quot;').replace(/</g,'&lt;')}"></option>`).join('');
+      } catch (err) {
+        setDebug('Could not load facility suggestions: ' + err.message);
+      }
+    }
+
+    async function startCamera() {
+      foundId = false;
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('Camera API not available in this browser.');
+        }
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } },
+          audio: false
+        });
+        const video = document.getElementById('video');
+        video.srcObject = stream;
+        video.style.display = 'block';
+        document.getElementById('cameraControls').style.display = 'flex';
+        document.getElementById('photo').style.display = 'none';
+        setStatus('Camera ready. Point at the AnyDesk ID — scanning automatically...');
+        scheduleAutoScan(1200);
+      } catch (err) {
+        document.getElementById('video').style.display = 'none';
+        document.getElementById('cameraControls').style.display = 'none';
+        document.getElementById('photo').style.display = 'block';
+        setStatus('Camera could not start (' + err.message + '). Use "Take photo" below.', 'err');
+      }
+    }
+
+    function stopCamera() {
+      if (autoScanTimer) { clearTimeout(autoScanTimer); autoScanTimer = null; }
+      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+      const video = document.getElementById('video');
+      video.srcObject = null;
+      video.style.display = 'none';
+      document.getElementById('cameraControls').style.display = 'none';
+      document.getElementById('photo').style.display = 'block';
+      setStatus('Camera stopped. You can take a photo instead.');
+    }
+
+    function scheduleAutoScan(delay) {
+      if (autoScanTimer) clearTimeout(autoScanTimer);
+      autoScanTimer = setTimeout(() => { captureAndScan(true); }, delay);
+    }
+
+    async function captureAndScan(isAuto) {
+      if (scanning || foundId) return;
+      const video = document.getElementById('video');
+      if (!stream || !video.videoWidth) {
+        if (!isAuto) setStatus('Camera not ready yet.');
+        if (stream && !foundId) scheduleAutoScan(1000);
+        return;
+      }
+      scanning = true;
+      setStatus(isAuto ? 'Scanning for AnyDesk ID...' : 'Scanning...');
+      try {
+        const canvas = document.getElementById('canvas');
+        const maxW = 1280;
+        const scale = Math.min(1, maxW / video.videoWidth);
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/png');
+        const result = await Tesseract.recognize(dataUrl, 'eng');
+        const text = result.data && result.data.text ? result.data.text : '';
+        setDebug('OCR text (for troubleshooting):\n' + text.slice(0, 500));
+        const id = extractId(text);
+        if (id) {
+          document.getElementById('anydeskId').value = id;
+          foundId = true;
+          setStatus('ID detected: ' + id + '. Now type facility name and save.', 'ok');
+          document.getElementById('facility').focus();
+        } else {
+          setStatus('No ID detected yet. Hold steady / move closer...');
+          if (!foundId && stream) scheduleAutoScan(1800);
+        }
+      } catch (err) {
+        setStatus('Scan error: ' + err.message, 'err');
+        if (!foundId && stream) scheduleAutoScan(2500);
+      } finally {
+        scanning = false;
+      }
+    }
+
+    document.getElementById('photo').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const preview = document.getElementById('preview');
+      preview.src = URL.createObjectURL(file);
+      preview.style.display = 'block';
+      setStatus('Reading ID from photo...');
+      document.getElementById('anydeskId').value = '';
+      try {
+        const result = await Tesseract.recognize(file, 'eng');
+        const text = result.data && result.data.text ? result.data.text : '';
+        setDebug('OCR text (for troubleshooting):\n' + text.slice(0, 500));
+        const id = extractId(text);
+        document.getElementById('anydeskId').value = id;
+        if (id) { foundId = true; setStatus('ID detected. Confirm it, type facility name, then tap Save.', 'ok'); document.getElementById('facility').focus(); }
+        else { setStatus('Could not detect ID clearly. Correct the number below if needed.', 'err'); }
+      } catch (err) {
+        setStatus('OCR error: ' + err.message, 'err');
+      }
+    });
+
+    async function save() {
+      const facility = document.getElementById('facility').value.trim();
+      const anydeskId = document.getElementById('anydeskId').value.replace(/\D/g, '').trim();
+      document.getElementById('anydeskId').value = anydeskId;
+      if (!anydeskId) return setStatus('Scan or enter the AnyDesk ID first.', 'err');
+      if (!facility) return setStatus('Type the facility name.', 'err');
+      const btn = document.getElementById('saveBtn');
+      btn.disabled = true; setStatus('Saving...');
+      try {
+        const url = apiUrl() + '?action=save&facility=' + encodeURIComponent(facility) + '&anydeskId=' + encodeURIComponent(anydeskId);
+        const res = await fetch(url);
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || 'Save failed');
+        setStatus(data.message || 'Saved.', 'ok');
+        foundId = false;
+        // ready for next scan
+        document.getElementById('anydeskId').value = '';
+        document.getElementById('facility').value = '';
+        if (stream) { setStatus((data.message || 'Saved.') + ' Ready for next scan.', 'ok'); scheduleAutoScan(1500); }
+      } catch (err) {
+        setStatus('Error: ' + err.message, 'err');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    loadFacilities();
+    window.addEventListener('load', startCamera);
+  </script>
+</body>
+</html>
