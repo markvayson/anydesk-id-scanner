@@ -45,6 +45,7 @@
       <img id="preview" alt="Captured ID">
       <div class="row" id="cameraControls" style="display:none;">
         <button id="scanBtn" class="btn-primary" onclick="captureAndScan(false)">Scan now</button>
+        <button id="photoBtn" class="btn-secondary" onclick="document.getElementById('photo').click()">Take photo</button>
         <button id="stopBtn" class="btn-secondary" onclick="stopCamera()">Stop camera</button>
       </div>
       <input id="photo" type="file" accept="image/*" capture="environment" style="display:none;">
@@ -164,21 +165,25 @@
 
     function cropCanvas(sourceCanvas, box) {
       const out = document.createElement('canvas');
-      if (box) {
-        const padX = Math.max(20, (box.x1 - box.x0) * 0.15);
-        const padY = Math.max(18, (box.y1 - box.y0) * 0.8);
+      let crop = null;
+      if (box && (box.x1 - box.x0) > 20 && (box.y1 - box.y0) > 8) {
+        const padX = Math.max(30, (box.x1 - box.x0) * 0.25);
+        const padY = Math.max(30, (box.y1 - box.y0) * 1.2);
         const x = Math.max(0, Math.floor(box.x0 - padX));
         const y = Math.max(0, Math.floor(box.y0 - padY));
         const w = Math.min(sourceCanvas.width, Math.ceil(box.x1 + padX)) - x;
         const h = Math.min(sourceCanvas.height, Math.ceil(box.y1 + padY)) - y;
-        if (w > 40 && h > 15) {
-          out.width = w; out.height = h;
-          out.getContext('2d').drawImage(sourceCanvas, x, y, w, h, 0, 0, w, h);
-          return out;
-        }
+        if (w > 40 && h > 15) crop = { x, y, w, h };
       }
-      out.width = sourceCanvas.width; out.height = sourceCanvas.height;
-      out.getContext('2d').drawImage(sourceCanvas, 0, 0);
+      // Fallback: crop to a middle band (where AnyDesk ID usually is) instead of full image
+      if (!crop) {
+        const w = sourceCanvas.width;
+        const h = Math.round(sourceCanvas.height * 0.45);
+        const y = Math.round(sourceCanvas.height * 0.15);
+        crop = { x: 0, y: Math.max(0, y), w: w, h: Math.min(sourceCanvas.height - y, h) };
+      }
+      out.width = crop.w; out.height = crop.h;
+      out.getContext('2d').drawImage(sourceCanvas, crop.x, crop.y, crop.w, crop.h, 0, 0, crop.w, crop.h);
       return out;
     }
 
@@ -298,7 +303,7 @@
     }
 
     function preprocessForOcr(sourceCanvas) {
-      const make = (sx, sy, sw, sh, scale, threshold) => {
+      const make = (sx, sy, sw, sh, scale, threshold, invert) => {
         const c = document.createElement('canvas');
         c.width = Math.max(1, Math.round(sw * scale));
         c.height = Math.max(1, Math.round(sh * scale));
@@ -307,9 +312,10 @@
         const img = ctx.getImageData(0, 0, c.width, c.height);
         const d = img.data;
         for (let i = 0; i < d.length; i += 4) {
-          const gray = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
-          let v = (gray - 128) * 1.7 + 128;
+          let gray = 0.299 * d[i] + 0.587 * d[i+1] + 0.114 * d[i+2];
+          let v = (gray - 128) * 1.8 + 128;
           if (threshold) v = v > threshold ? 255 : 0;
+          if (invert) v = 255 - v;
           v = Math.max(0, Math.min(255, v));
           d[i] = d[i+1] = d[i+2] = v;
         }
@@ -319,13 +325,12 @@
       const w = sourceCanvas.width, h = sourceCanvas.height;
       const out = [];
       const baseScale = Math.max(1, 1600 / Math.max(w, h));
-      // full frame enhanced
-      out.push(make(0, 0, w, h, Math.min(baseScale, 2.2), null));
-      // center crop (where AnyDesk ID usually appears)
-      const cw = Math.round(w * 0.92), ch = Math.round(h * 0.55);
-      const cx = Math.round((w - cw) / 2), cy = Math.round(h * 0.10);
-      out.push(make(cx, cy, cw, ch, Math.min(Math.max(1, 1600 / Math.max(cw, ch)), 2.8), null));
-      out.push(make(cx, cy, cw, ch, Math.min(Math.max(1, 1600 / Math.max(cw, ch)), 2.8), 160));
+      out.push(make(0, 0, w, h, Math.min(baseScale, 2.2), null, false)); // full frame
+      const cw = Math.round(w * 0.92), ch = Math.round(h * 0.6);
+      const cx = Math.round((w - cw) / 2), cy = Math.round(h * 0.08);
+      out.push(make(cx, cy, cw, ch, Math.min(Math.max(1, 1600 / Math.max(cw, ch)), 3), null, false)); // center crop
+      out.push(make(cx, cy, cw, ch, Math.min(Math.max(1, 1600 / Math.max(cw, ch)), 3), 160, false)); // center binarized
+      out.push(make(cx, cy, cw, ch, Math.min(Math.max(1, 1600 / Math.max(cw, ch)), 3), 160, true));  // inverted
       return out;
     }
 
@@ -344,21 +349,39 @@
       let best = null;
       for (let i = 0; i < variants.length; i++) {
         try {
-          const result = await Tesseract.recognize(variants[i].canvas, 'eng', {
-            tessedit_pageseg_mode: '6'
-          });
+          const opts = { tessedit_pageseg_mode: '6' };
+          // On later passes, also try digits-friendly whitelist
+          const result = await Tesseract.recognize(variants[i].canvas, 'eng', opts);
           const candidate = findIdCandidate(result);
           const text = result.data && result.data.text ? result.data.text : '';
           if (candidate && candidate.id) {
             let score = (candidate.score || 0);
-            if (/address/i.test(text)) score += 50;
+            if (/address/i.test(text)) score += 60;
             const mapped = { ...candidate, box: mapBoxToSource(candidate.box, variants[i]) };
             if (!best || score > best.score) best = { candidate: mapped, result, text, score };
-            if ((candidate.id.length === 9 || candidate.id.length === 10)) break;
+            if (candidate.id.length === 9 || candidate.id.length === 10) break;
           } else if (!best) {
             best = { candidate: null, result, text, score: -1 };
           }
         } catch (e) { /* try next variant */ }
+
+        // Extra pass: digits-only whitelist on center crops for tough cases
+        if (i >= 1 && (!best || !best.candidate)) {
+          try {
+            const result2 = await Tesseract.recognize(variants[i].canvas, 'eng', {
+              tessedit_pageseg_mode: '6',
+              tessedit_char_whitelist: '0123456789 '
+            });
+            const candidate2 = findIdCandidate(result2);
+            const text2 = result2.data && result2.data.text ? result2.data.text : '';
+            if (candidate2 && candidate2.id) {
+              const mapped = { ...candidate2, box: mapBoxToSource(candidate2.box, variants[i]) };
+              const score = (candidate2.score || 0) + 10;
+              if (!best || score > best.score) best = { candidate: mapped, result: result2, text: text2, score };
+              if (candidate2.id.length === 9 || candidate2.id.length === 10) break;
+            }
+          } catch (e) {}
+        }
       }
       return best || { candidate: null, result: null, text: '', score: -1 };
     }
